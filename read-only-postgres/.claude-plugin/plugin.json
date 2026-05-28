@@ -1,7 +1,7 @@
 {
   "name": "read-only-postgres",
   "description": "Execute read-only SQL queries against PostgreSQL databases.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "jawwadfirdousi"
   },

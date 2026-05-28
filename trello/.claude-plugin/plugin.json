@@ -1,7 +1,7 @@
 {
   "name": "trello",
   "description": "Manage Trello boards, lists, and cards via the Trello REST API.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "jawwadfirdousi"
   },
