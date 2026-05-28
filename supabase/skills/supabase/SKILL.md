@@ -3,7 +3,7 @@ name: supabase
 description: "Run Supabase Management API SQL for persistent data tasks such as querying records, applying schema changes, managing policies, and handling storage metadata. Use when requests involve Supabase database CRUD, migrations, or production-like data inspection."
 compatibility: Requires bash, curl, and jq, plus network access to the Supabase management API.
 metadata:
-  author: supabase
+  author: jawwadfirdousi
   version: "1.0"
   priority: critical
 ---
@@ -91,6 +91,10 @@ scripts/supabase.sh sql-file --env dev ./migrations/001_init.sql
 - Quote the SQL. Escape inner double quotes (e.g. policy names: `\"items_read_own\"`).
 - `sql` sends the whole string as one query, so multiple `;`-separated statements
   run together.
+- SQL that contains `$` — dollar-quoted function/trigger bodies (`$$ … $$`) or
+  positional params (`$1`) — must go through `sql-file`. In a double-quoted `sql`
+  argument the shell expands `$$` (to its PID) and `$1`, corrupting the statement.
+  File contents are sent literally, so `sql-file` is safe.
 
 ### Reading the output
 
@@ -103,8 +107,26 @@ Output is the raw management API JSON, piped through `jq`:
   lone `message` key — the HTTP call (and exit code) usually still succeeds even
   when the SQL is rejected.
 
+## Safety
+
+These commands run with management API (admin) privileges, so a bad statement can
+drop data or break a live project. Before running:
+
+- **Confirm destructive statements with the user** — `DROP`, `TRUNCATE`, and any
+  `DELETE`/`UPDATE` without a `WHERE` clause — especially against a production env.
+- **Confirm the target env for writes.** If multiple envs are configured and the
+  request is a write or DDL, verify which env (`--env <name>`) before running; do
+  not let a write fall back to an auto-selected env.
+- **Explore read-only first.** Prefer a `SELECT ... LIMIT` to inspect data and
+  schema before mutating it.
+- **Make migrations atomic.** Wrap multi-step changes in `BEGIN; ... COMMIT;` (via
+  `sql-file`) so a mid-way failure rolls back. Note `CREATE INDEX CONCURRENTLY`
+  cannot run inside a transaction — run it as a standalone statement.
+- **Make migrations re-runnable.** Prefer `CREATE TABLE IF NOT EXISTS`,
+  `CREATE OR REPLACE`, `ADD COLUMN IF NOT EXISTS`, and `DROP ... IF EXISTS`.
+
 ## SQL reference
 
-For ready-made examples covering DDL, views, functions/RPC, triggers, RLS, storage
-buckets, storage policies, and schema introspection, see
-[references/sql-cookbook.md](references/sql-cookbook.md).
+For ready-made examples covering DDL, indexes, enum types, views, functions/RPC,
+triggers, RLS, data patterns (upsert, JSONB), pgvector similarity search, storage,
+and schema introspection, see [references/sql-cookbook.md](references/sql-cookbook.md).
