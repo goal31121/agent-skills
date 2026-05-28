@@ -1,161 +1,110 @@
 ---
 name: supabase
 description: "Run Supabase Management API SQL for persistent data tasks such as querying records, applying schema changes, managing policies, and handling storage metadata. Use when requests involve Supabase database CRUD, migrations, or production-like data inspection."
+compatibility: Requires bash, curl, and jq, plus network access to the Supabase management API.
 metadata:
   author: supabase
   version: "1.0"
   priority: critical
-compatibility: Requires network access to Supabase API.
 ---
 
-# Supabase CLI
+# Supabase
 
-Interact with Supabase projects: queries and schema management.
+Run SQL against a Supabase project through the management API: querying data,
+schema changes (DDL), policies (RLS), storage metadata, and migrations. SQL runs
+with management API privileges, so treat it as admin-level database access.
 
-When the user names a project and env, invoke with `--project <project> --env <env>`.
-The script loads `env/<project>-<env>.env` automatically.
-If only one `.env` file exists in `env`, `--project` and `--env` are optional.
+Everything goes through one script, `scripts/supabase.sh`, with three commands:
 
-If the script reports `SUPABASE_URL not set` or `SUPABASE_ACCESS_TOKEN not set`, the user has not completed setup. Ask them to follow `../../README.md`.
+- `env` — manage connection environments (stored in `environments.json`)
+- `sql` — run a SQL string
+- `sql-file` — run SQL from a file
 
-## Quick Commands
+## Environments
+
+Each environment is a named entry in `environments.json` (gitignored, `chmod 600`)
+holding a `url` and an optional `access_token`. Manage them with the `env`
+subcommands:
+
 ```bash
-# SQL query (management API, returns results)
-# Works without --project/--env only when env has exactly one .env file
-scripts/supabase.sh sql "SELECT * FROM users LIMIT 5"
-scripts/supabase.sh sql --project my-project --env dev "SELECT * FROM users LIMIT 5"
-scripts/supabase.sh sql --project my-project --env prod "SELECT * FROM users LIMIT 5"
+# List configured envs (tokens masked)
+scripts/supabase.sh env list
 
-# SQL file (management API)
-scripts/supabase.sh sql-file ./migrations/001_init.sql
-scripts/supabase.sh sql-file --project my-project --env dev ./migrations/001_init.sql
+# Add an env (--url required; --access-token and --description optional)
+scripts/supabase.sh env add dev  --url https://<dev-ref>.supabase.co  --access-token sbp_...
+scripts/supabase.sh env add prod --url https://<prod-ref>.supabase.co --description "Production"
+
+# Update one or more fields on an existing env
+scripts/supabase.sh env update dev --url https://<new-ref>.supabase.co --access-token sbp_...
+
+# Inspect one env: human (default), json, or shell export
+scripts/supabase.sh env get dev
+scripts/supabase.sh env get dev --format json
+scripts/supabase.sh env get dev --format export
+
+# Remove an env (refused if it is the only one)
+scripts/supabase.sh env remove prod
+
+# Verify at least one env is configured (non-zero exit otherwise)
+scripts/supabase.sh env check
 ```
 
-## Commands Reference
+Rules the script enforces:
 
-### sql - Run raw SQL via management API (returns results)
-```bash
-scripts/supabase.sh sql "<SQL>"
-scripts/supabase.sh sql --project <project> --env <name> "<SQL>"
-scripts/supabase.sh sql --env-file env/<project>-<env>.env "<SQL>"
+- `env add` requires `--url`; the env name must be unique.
+- `env remove` is refused on the last remaining env.
+- The access token is a secret. If an env has none stored, the shell
+  `SUPABASE_ACCESS_TOKEN` is used instead.
+- `environments.json` is read from the skill root, or
+  `~/.config/claude/supabase-environments.json` if that is where it already exists.
 
-# Examples
-scripts/supabase.sh sql "SELECT COUNT(*) FROM users"
-scripts/supabase.sh sql "CREATE TABLE items (id serial primary key, name text)"
-scripts/supabase.sh sql "SELECT * FROM users WHERE created_at > '2024-01-01'"
-scripts/supabase.sh sql "INSERT INTO users (name, email) VALUES ('Alice', 'alice@test.com')"
-scripts/supabase.sh sql "UPDATE users SET status = 'inactive' WHERE id = '123'"
-scripts/supabase.sh sql "DELETE FROM sessions WHERE expires_at < now()"
+If the script reports `no environments configured` or `SUPABASE_URL not set`, the
+user has not finished setup: run `env add` to create the first env, or point them
+at [the README](../../README.md).
+
+## Selecting an environment
+
+Pick the environment per command with `--env <name>`. Resolution order:
+
+```
+1) --env <name> set            -> use that env from environments.json
+2) SUPABASE_URL + TOKEN exported -> use those exported values
+3) exactly one env configured  -> use it (--env optional)
+4) multiple envs, none named   -> error: pass --env <name>
 ```
 
-### sql-file - Run raw SQL from a file via management API
-```bash
-scripts/supabase.sh sql-file <path>
-scripts/supabase.sh sql-file --project <project> --env <name> <path>
-scripts/supabase.sh sql-file --env-file env/<project>-<env>.env <path>
+When the user names an environment ("in prod", "on dev"), pass `--env <name>`. If
+multiple envs exist and the user did not name one, ask which to use before running.
 
-# Example
-scripts/supabase.sh sql-file ./migrations/001_init.sql
+## Running SQL
+
+```bash
+# Run a SQL string
+scripts/supabase.sh sql --env dev "SELECT * FROM users LIMIT 5"
+scripts/supabase.sh sql --env prod "SELECT count(*) FROM users"
+scripts/supabase.sh sql --env dev "INSERT INTO users (name, email) VALUES ('Alice', 'alice@test.com')"
+
+# Run SQL from a file (prefer for long or multi-statement SQL)
+scripts/supabase.sh sql-file --env dev ./migrations/001_init.sql
 ```
 
-### Shared options
-```bash
---project <name>   # Project name in env/<project>-<env>.env
---env <name>       # Env name in env/<project>-<env>.env
---env-file <path>  # Loads env file by path (absolute or repo-relative)
-```
+- Quote the SQL. Escape inner double quotes (e.g. policy names: `\"items_read_own\"`).
+- `sql` sends the whole string as one query, so multiple `;`-separated statements
+  run together.
 
-### Env selection behavior
-```bash
-1) If --env-file is set -> load that file
-2) Else if --project and --env are set -> load env/<project>-<env>.env
-3) Else if env has exactly one .env file -> load it (project/env not required)
-4) Else if env has multiple .env files -> require --project + --env, or --env-file
-5) Else fallback to existing .env.supabase* behavior
-```
+### Reading the output
 
-## Common Operations via sql/sql-file
+Output is the raw management API JSON, piped through `jq`:
 
-### DDL (schema changes)
-```bash
-# Create table
-scripts/supabase.sh sql "CREATE TABLE public.items (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL);"
+- A successful query returns its result as JSON (an array of row objects for
+  `SELECT`).
+- A rejected query returns an object with a `message` field, e.g.
+  `{"message": "syntax error at or near ..."}`. Detect failure by checking for a
+  lone `message` key — the HTTP call (and exit code) usually still succeeds even
+  when the SQL is rejected.
 
-# Alter table
-scripts/supabase.sh sql "ALTER TABLE public.items ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();"
+## SQL reference
 
-# Drop table
-scripts/supabase.sh sql "DROP TABLE public.items;"
-
-# Enable extension
-scripts/supabase.sh sql "CREATE EXTENSION IF NOT EXISTS vector;"
-```
-
-### Views
-```bash
-scripts/supabase.sh sql "CREATE OR REPLACE VIEW public.active_items AS SELECT * FROM public.items WHERE deleted_at IS NULL;"
-```
-
-### Functions / RPC
-```bash
-scripts/supabase.sh sql "CREATE OR REPLACE FUNCTION public.ping() RETURNS text LANGUAGE sql AS $$ SELECT 'ok'::text; $$;"
-scripts/supabase.sh sql "GRANT EXECUTE ON FUNCTION public.ping() TO authenticated;"
-```
-
-### Triggers
-```bash
-scripts/supabase.sh sql "CREATE OR REPLACE FUNCTION public.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at = now(); RETURN NEW; END; $$;"
-scripts/supabase.sh sql "CREATE TRIGGER items_set_updated_at BEFORE UPDATE ON public.items FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();"
-```
-
-### RLS (Row Level Security)
-```bash
-# Enable RLS
-scripts/supabase.sh sql "ALTER TABLE public.items ENABLE ROW LEVEL SECURITY;"
-
-# Example policy (owners can read)
-scripts/supabase.sh sql "CREATE POLICY \"items_read_own\" ON public.items FOR SELECT TO authenticated USING (owner_id = auth.uid());"
-
-# Example policy (owners can write)
-scripts/supabase.sh sql "CREATE POLICY \"items_write_own\" ON public.items FOR INSERT TO authenticated WITH CHECK (owner_id = auth.uid());"
-```
-
-### Storage Buckets (metadata only; file upload uses Storage API)
-```bash
-# Create bucket
-scripts/supabase.sh sql "INSERT INTO storage.buckets (id, name, public) VALUES ('payment-proofs', 'payment-proofs', false);"
-
-# Toggle public
-scripts/supabase.sh sql "UPDATE storage.buckets SET public = true WHERE id = 'payment-proofs';"
-
-# Delete bucket metadata (does not delete files)
-scripts/supabase.sh sql "DELETE FROM storage.buckets WHERE id = 'payment-proofs';"
-```
-
-### Storage RLS Policies
-```bash
-# Enable RLS (if not already enabled)
-scripts/supabase.sh sql "ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;"
-
-# Allow authenticated users to read from a specific bucket
-scripts/supabase.sh sql "CREATE POLICY \"read_payment_proofs\" ON storage.objects FOR SELECT TO authenticated USING (bucket_id = 'payment-proofs');"
-
-# Allow authenticated users to upload to a specific bucket
-scripts/supabase.sh sql "CREATE POLICY \"write_payment_proofs\" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'payment-proofs');"
-```
-
-### Introspection / Debugging
-```bash
-# List public tables
-scripts/supabase.sh sql "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name;"
-
-# List columns for a table
-scripts/supabase.sh sql "SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'items' ORDER BY ordinal_position;"
-
-# Show policies
-scripts/supabase.sh sql "SELECT schemaname, tablename, policyname, roles, cmd, qual, with_check FROM pg_policies ORDER BY schemaname, tablename, policyname;"
-```
-
-## Notes
-
-- `sql` / `sql-file` run with management API privileges; treat like admin access
+For ready-made examples covering DDL, views, functions/RPC, triggers, RLS, storage
+buckets, storage policies, and schema introspection, see
+[references/sql-cookbook.md](references/sql-cookbook.md).
